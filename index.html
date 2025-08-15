@@ -1,0 +1,656 @@
+
+
+// Component untuk Penjana Cerita Moral (Story Generator)
+const StoryGenerator = () => {
+  const [sightWordsInput, setSightWordsInput] = useState('');
+  const [story, setStory] = useState('');
+  const [isLoading, setIsLoading] = useState(false);
+  const [errorMessage, setErrorMessage] = useState('');
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [selectedVoiceType, setSelectedVoiceType] = useState('girl'); // Default to girl's voice
+  const [availableVoices, setAvailableVoices] = useState([]);
+  const [videoPrompt, setVideoPrompt] = useState(''); // Changed state name to videoPrompt
+  const [isGeneratingVideoPrompt, setIsGeneratingVideoPrompt] = useState(false); // New state for video prompt loading
+
+  // Fetch available voices on component mount
+  useEffect(() => {
+    const populateVoiceList = () => {
+      const voices = window.speechSynthesis.getVoices();
+      setAvailableVoices(voices);
+    };
+
+    // Populate voices immediately if available, otherwise wait for voiceschanged event
+    if (window.speechSynthesis.getVoices().length) {
+      populateVoiceList();
+    } else {
+      window.speechSynthesis.addEventListener('voiceschanged', populateVoiceList);
+    }
+
+    // Cleanup function
+    return () => {
+      if (window.speechSynthesis) {
+        window.speechSynthesis.cancel();
+        window.speechSynthesis.removeEventListener('voiceschanged', populateVoiceList);
+      }
+    };
+  }, []);
+
+  // Function to call the Gemini API to generate the story
+  const generateStory = async () => {
+    setStory('');
+    setErrorMessage('');
+    setIsLoading(true);
+    setIsSpeaking(false); // Stop any ongoing speech
+    setVideoPrompt(''); // Clear video prompt
+    setIsGeneratingVideoPrompt(false); // Reset video prompt loading
+
+    const prompt = `Please write a moral story in English for primary school students in Malaysia. The story should be around 300 words long and must incorporate the following sight words: ${sightWordsInput}. The story should have a clear moral lesson.`;
+
+    let chatHistory = [];
+    chatHistory.push({ role: "user", parts: [{ text: prompt }] });
+
+    const payload = {
+      contents: chatHistory,
+      generationConfig: {
+        temperature: 0.7,
+        maxOutputTokens: 8000,
+      },
+    };
+
+    const apiKey = "AIzaSyASqMho5TMJ3XhPycyaQKiVbii2YB57vuE";
+    const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${apiKey}`;
+
+    try {
+      const response = await fetch(apiUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+
+      if (!response.ok) {
+        const errorData = await response.json();
+        throw new Error(`API Error: ${response.status} - ${errorData.error.message || 'Something went wrong'}`);
+      }
+
+      const result = await response.json();
+
+      if (result.candidates && result.candidates.length > 0 &&
+          result.candidates[0].content && result.candidates[0].content.parts &&
+          result.candidates[0].content.parts.length > 0) {
+        let generatedText = result.candidates[0].content.parts[0].text;
+        generatedText = generatedText.replace(/\*/g, ''); // Remove all asterisks
+        setStory(generatedText);
+      } else {
+        setErrorMessage("Gagal menjana cerita. Format respons API tidak dijangka atau had token dicapai.");
+        console.error("Unexpected API response format:", result);
+      }
+    } catch (error) {
+      setErrorMessage(`Ralat: ${error.message}. Sila cuba lagi.`);
+      console.error("Error generating story:", error);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  // Function to convert text to speech
+  const speakStory = useCallback(() => {
+    if (!story) {
+      setErrorMessage("Tiada cerita untuk dibaca.");
+      return;
+    }
+
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+      const utterance = new SpeechSynthesisUtterance(story);
+
+      let voice = null;
+      const englishVoices = availableVoices.filter(v => v.lang.startsWith('en-'));
+
+      if (selectedVoiceType === 'boy') {
+        voice = englishVoices.find(v =>
+          v.name.toLowerCase().includes('kid') ||
+          v.name.toLowerCase().includes('child') ||
+          (v.name.toLowerCase().includes('google') && v.name.toLowerCase().includes('us english') && v.name.toLowerCase().includes('male')) ||
+          v.name.toLowerCase().includes('david') ||
+          v.name.toLowerCase().includes('daniel')
+        );
+        if (!voice) {
+          voice = englishVoices.find(v => v.name.toLowerCase().includes('male'));
+        }
+        if (voice) {
+          utterance.pitch = 1.05;
+          utterance.rate = 0.9;
+        } else {
+          utterance.pitch = 1.0;
+          utterance.rate = 0.9;
+        }
+
+      } else { // 'girl' or default
+        voice = englishVoices.find(v =>
+          v.name.toLowerCase().includes('kid') ||
+          v.name.toLowerCase().includes('child') ||
+          (v.name.toLowerCase().includes('google') && v.name.toLowerCase().includes('us english') && v.name.toLowerCase().includes('female')) ||
+          v.name.toLowerCase().includes('zira') ||
+          v.name.toLowerCase().includes('susan')
+        );
+        if (!voice) {
+          voice = englishVoices.find(v => v.name.toLowerCase().includes('female'));
+        }
+        if (voice) {
+          utterance.pitch = 1.15;
+          utterance.rate = 0.95;
+        } else {
+          utterance.pitch = 1.0;
+          utterance.rate = 0.95;
+        }
+      }
+
+      if (!voice && englishVoices.length > 0) {
+        voice = englishVoices[0];
+        console.warn("Tiada suara Bahasa Inggeris yang sesuai ditemui, menggunakan suara pertama yang ada.");
+      }
+
+      if (voice) {
+        utterance.voice = voice;
+      } else {
+        console.warn("Tiada suara Bahasa Inggeris yang sesuai ditemui, menggunakan tetapan lalai pelayar.");
+      }
+
+      utterance.lang = 'en-US';
+
+      utterance.onstart = () => setIsSpeaking(true);
+      utterance.onend = () => setIsSpeaking(false);
+      utterance.onerror = (event) => {
+        setIsSpeaking(false);
+        setErrorMessage(`Ralat semasa membaca: ${event.error}.`);
+        console.error('SpeechSynthesisUtterance.onerror', event);
+      };
+
+      window.speechSynthesis.speak(utterance);
+    } else {
+      setErrorMessage("Pelayar anda tidak menyokong fungsi teks-ke-pertuturan.");
+    }
+  }, [story, availableVoices, selectedVoiceType]); // Dependencies for useCallback
+
+  // Function to generate a Veo3 video prompt (text-based)
+  const generateVideoPrompt = async () => {
+    if (!story) {
+      setErrorMessage("Sila jana cerita dahulu sebelum menjana prompt video.");
+      return;
+    }
+
+    setVideoPrompt('');
+    setErrorMessage('');
+    setIsGeneratingVideoPrompt(true);
+
+    const prompt = `Create a concise and direct 8-second video prompt in Veo3 format based on the following story. The prompt should only contain visual and audio cues. The video must feature a female child (5-9 years old) narrating or speaking dialogue. The plot must be a brief summary of the story, retaining its original meaning. Story: "${story}"`;
+
+    let chatHistory = [];
+    chatHistory.push({ role: "user", parts: [{ text: prompt }] });
+
+    const payload = {
+      contents: chatHistory,
+      generationConfig: {
+        temperature: 0.7,
+        maxOutputTokens: 1000, // Reduced tokens for a more concise prompt
+      },
+    };
+
+    const apiKey = "AIzaSyASqMho5TMJ3XhPycyaQKiVbii2YB57vuE";
+    const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${apiKey}`;
+
+    try {
+      const response = await fetch(apiUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+
+      if (!response.ok) {
+        const errorData = await response.json();
+        throw new Error(`API Error: ${response.status} - ${errorData.error.message || 'Something went wrong'}`);
+      }
+
+      const result = await response.json();
+
+      if (result.candidates && result.candidates.length > 0 &&
+          result.candidates[0].content && result.candidates[0].content.parts &&
+          result.candidates[0].content.parts.length > 0) {
+        let generatedText = result.candidates[0].content.parts[0].text;
+        generatedText = generatedText.replace(/\*/g, '');
+        setVideoPrompt(generatedText);
+      } else {
+        setErrorMessage("Gagal menjana prompt video. Format respons API tidak dijangka.");
+        console.error("Unexpected API response format for video prompt:", result);
+      }
+    } catch (error) {
+      setErrorMessage(`Ralat: ${error.message}. Sila cuba lagi.`);
+      console.error("Error generating video prompt:", error);
+    } finally {
+      setIsGeneratingVideoPrompt(false);
+    }
+  };
+
+
+  return (
+    <div className="p-4">
+      <h1 className="text-3xl font-bold text-center text-purple-800 mb-6 drop-shadow-sm">
+        Penjana Cerita Moral
+      </h1>
+
+      <div className="mb-6">
+        <label htmlFor="sightWords" className="block text-lg font-medium text-gray-700 mb-2">
+          Masukkan "Sight Words" anda (pisahkan dengan koma):
+        </label>
+        <input
+          id="sightWords"
+          type="text"
+          className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-purple-500 focus:border-transparent outline-none transition duration-200 ease-in-out text-gray-800 text-lg"
+          placeholder="Contoh: the, and, a, is, was"
+          value={sightWordsInput}
+          onChange={(e) => setSightWordsInput(e.target.value)}
+        />
+        <p className="text-sm text-gray-500 mt-1">
+          Masukkan perkataan Inggeris yang anda ingin lihat dalam cerita.
+        </p>
+      </div>
+
+      <button
+        onClick={generateStory}
+        className="w-full bg-gradient-to-r from-purple-600 to-blue-600 text-white font-semibold py-3 px-6 rounded-xl shadow-lg hover:from-purple-700 hover:to-blue-700 transition duration-300 ease-in-out transform hover:-translate-y-1 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-purple-500 disabled:opacity-50 disabled:cursor-not-allowed text-xl"
+        disabled={isLoading || sightWordsInput.trim() === ''}
+      >
+        {isLoading ? (
+          <span className="flex items-center justify-center">
+            <svg className="animate-spin -ml-1 mr-3 h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+              <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+              <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+            </svg>
+            Menjana...
+          </span>
+        ) : (
+          'Jana Cerita Moral'
+        )}
+      </button>
+
+      {errorMessage && (
+        <div className="mt-6 p-4 bg-red-100 border border-red-400 text-red-700 rounded-xl">
+          <p className="font-semibold">Ralat:</p>
+          <p>{errorMessage}</p>
+        </div>
+      )}
+
+      {story && (
+        <div className="mt-8 bg-gray-50 p-6 rounded-2xl shadow-inner border border-gray-200">
+          <h2 className="text-2xl font-bold text-gray-800 mb-4 text-center">Cerita Anda:</h2>
+          <p className="text-gray-700 leading-relaxed whitespace-pre-wrap mb-4">
+            {story}
+          </p>
+          {/* Voice selection options */}
+          <div className="flex justify-center items-center mb-4 space-x-4">
+            <label className="flex items-center text-gray-700 font-medium cursor-pointer">
+              <input
+                type="radio"
+                name="voiceType"
+                value="girl"
+                checked={selectedVoiceType === 'girl'}
+                onChange={(e) => setSelectedVoiceType(e.target.value)}
+                className="form-radio h-5 w-5 text-pink-500 focus:ring-pink-400"
+              />
+              <span className="ml-2">Suara Kanak-kanak Perempuan</span>
+            </label>
+            <label className="flex items-center text-gray-700 font-medium cursor-pointer">
+              <input
+                type="radio"
+                name="voiceType"
+                value="boy"
+                checked={selectedVoiceType === 'boy'}
+                onChange={(e) => setSelectedVoiceType(e.target.value)}
+                className="form-radio h-5 w-5 text-blue-500 focus:ring-blue-400"
+              />
+              <span className="ml-2">Suara Kanak-kanak Lelaki</span>
+            </label>
+          </div>
+          <button
+            onClick={speakStory}
+            className="w-full bg-gradient-to-r from-green-500 to-teal-500 text-white font-semibold py-3 px-6 rounded-xl shadow-lg hover:from-green-600 hover:to-teal-600 transition duration-300 ease-in-out transform hover:-translate-y-1 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500 disabled:opacity-50 disabled:cursor-not-allowed text-xl flex items-center justify-center mb-4"
+            disabled={isSpeaking || isLoading}
+          >
+            {isSpeaking ? (
+              <span className="flex items-center justify-center">
+                <svg className="animate-pulse -ml-1 mr-3 h-5 w-5 text-white" fill="currentColor" viewBox="0 0 20 20" xmlns="http://www.w3.org/2000/svg">
+                  <path fillRule="evenodd" d="M9.383 3.003h1.234c.484 0 .937.288 1.144.752L14.7 9H18a2 2 0 012 2v2a2 2 0 01-2 2h-3.3l-3.323 5.245A2 2 0 019.383 17v-4.003H6a2 2 0 01-2-2v-2a2 2 0 012-2h3.383V3.003z" clipRule="evenodd"></path>
+                </svg>
+                Membaca...
+              </span>
+            ) : (
+              <>
+                <svg className="h-5 w-5 mr-3" fill="currentColor" viewBox="0 0 20 20" xmlns="http://www.w3.org/2000/svg">
+                  <path d="M10 12a2 2 0 100-4 2 2 0 000 4z"></path>
+                  <path fillRule="evenodd" d="M.458 10C1.732 5.943 5.522 3 10 3s8.268 2.943 9.542 7c-1.274 4.057-5.064 7-9.542 7S1.732 14.057.458 10zM14 10a4 4 0 11-8 0 4 4 0 018 0z" clipRule="evenodd"></path>
+                </svg>
+                Baca Cerita
+              </>
+            )}
+          </button>
+          <button
+            onClick={generateVideoPrompt} // Changed function name
+            className="w-full bg-gradient-to-r from-blue-500 to-indigo-500 text-white font-semibold py-3 px-6 rounded-xl shadow-lg hover:from-blue-600 hover:to-indigo-600 transition duration-300 ease-in-out transform hover:-translate-y-1 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed text-xl flex items-center justify-center"
+            disabled={isGeneratingVideoPrompt || isLoading || !story} // Disabled based on new loading state
+          >
+            {isGeneratingVideoPrompt ? ( // New loading state
+              <span className="flex items-center justify-center">
+                <svg className="animate-spin -ml-1 mr-3 h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                </svg>
+                Menjana Prompt Video...
+              </span>
+            ) : (
+              <>
+                <svg className="h-5 w-5 mr-3" fill="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path fillRule="evenodd" d="M4 5a2 2 0 00-2 2v8a2 2 0 002 2h12a2 2 0 002-2V7a2 2 0 00-2-2H4zm0 2h12v6H4V7zm0 8a2 2 0 012-2h8a2 2 0 012 2v1a2 2 0 01-2 2H6a2 2 0 01-2-2v-1z" clipRule="evenodd"></path></svg>
+                Jana Prompt Video 8 Saat (Veo3)
+              </>
+            )}
+          </button>
+          {videoPrompt && ( // Display videoPrompt
+            <div className="mt-6 p-4 bg-purple-50 text-purple-800 rounded-xl border border-purple-200">
+              <h3 className="font-semibold text-lg mb-2">Prompt Video 8 Saat (Veo3):</h3>
+              <p className="whitespace-pre-wrap">{videoPrompt}</p> {/* Display videoPrompt */}
+              <p className="text-sm mt-2 italic text-gray-600">
+                Nota: Penjanaan video sebenar dalam format Veo3 tidak disokong dalam persekitaran ini. Ini adalah prompt teks untuk video yang mungkin dijana.
+              </p>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
+
+// Component untuk Penjana Sight Words (Sight Word Generator)
+const SightWordGenerator = () => {
+  const [numberOfWords, setNumberOfWords] = useState(10);
+  const [selectedTheme, setSelectedTheme] = useState('');
+  const [generatedSightWords, setGeneratedSightWords] = useState('');
+  const [isLoading, setIsLoading] = useState(false);
+  const [errorMessage, setErrorMessage] = useState('');
+  const [isCopied, setIsCopied] = useState(false);
+
+  // List of 30 themes suitable for Malaysian primary schools
+  const themes = [
+    { id: 'animals', name: 'Haiwan (Animals)' },
+    { id: 'food', name: 'Makanan (Food)' },
+    { id: 'family', name: 'Keluarga (Family)' },
+    { id: 'school', name: 'Sekolah (School)' },
+    { id: 'colors', name: 'Warna (Colors)' },
+    { id: 'numbers', name: 'Nombor (Numbers)' },
+    { id: 'clothes', name: 'Pakaian (Clothes)' },
+    { id: 'body_parts', name: 'Anggota Badan (Body Parts)' },
+    { id: 'nature', name: 'Alam Semulajadi (Nature)' },
+    { id: 'occupations', name: 'Pekerjaan (Occupations)' },
+    { id: 'feelings', name: 'Perasaan (Feelings)' },
+    { id: 'toys', name: 'Permainan (Toys)' },
+    { id: 'transport', name: 'Pengangkutan (Transport)' },
+    { id: 'places', name: 'Tempat (Places)' },
+    { id: 'actions', name: 'Perbuatan (Actions)' },
+    { id: 'adjectives', name: 'Kata Sifat (Adjectives)' },
+    { id: 'shapes', name: 'Bentuk (Shapes)' },
+    { id: 'weather', name: 'Cuaca (Weather)' },
+    { id: 'fruits', name: 'Buah-buahan (Fruits)' },
+    { id: 'vegetables', name: 'Sayur-sayuran (Vegetables)' },
+    { id: 'sports', name: 'Sukan (Sports)' },
+    { id: 'hobbies', name: 'Hobi (Hobbies)' },
+    { id: 'music', name: 'Muzik (Music)' },
+    { id: 'art', name: 'Seni (Art)' },
+    { id: 'books', name: 'Buku (Books)' },
+    { id: 'celebrations', name: 'Perayaan (Celebrations)' },
+    { id: 'daily_routines', name: 'Rutin Harian (Daily Routines)' },
+    { id: 'time', name: 'Masa (Time)' },
+    { id: 'opposites', name: 'Perkataan Berlawanan (Opposites)' },
+    { id: 'community', name: 'Komuniti (Community)' },
+  ];
+
+  // Function to call the Gemini API to generate sight words
+  const generateSightWords = async () => {
+    setGeneratedSightWords('');
+    setErrorMessage('');
+    setIsLoading(true);
+    setIsCopied(false);
+
+    const themeName = themes.find(theme => theme.id === selectedTheme)?.name || selectedTheme;
+
+    const prompt = `Generate ${numberOfWords} English sight words suitable for primary school pupils in Malaysia, related to the theme of "${themeName}". Provide only the words, separated by commas, with no additional text, numbering, or special characters like asterisks. Example output: word1, word2, word3.`;
+
+    let chatHistory = [];
+    chatHistory.push({ role: "user", parts: [{ text: prompt }] });
+
+    const payload = {
+      contents: chatHistory,
+      generationConfig: {
+        temperature: 0.7,
+        maxOutputTokens: 2000,
+      },
+    };
+
+    const apiKey = "AIzaSyASqMho5TMJ3XhPycyaQKiVbii2YB57vuE";
+    const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${apiKey}`;
+
+    try {
+      const response = await fetch(apiUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+
+      if (!response.ok) {
+        const errorData = await response.json();
+        throw new Error(`API Error: ${response.status} - ${errorData.error.message || 'Something went wrong'}`);
+      }
+
+      const result = await response.json();
+
+      if (result.candidates && result.candidates.length > 0 &&
+          result.candidates[0].content && result.candidates[0].content.parts &&
+          result.candidates[0].content.parts.length > 0) {
+        let generatedText = result.candidates[0].content.parts[0].text;
+        generatedText = generatedText.replace(/\*/g, '').replace(/(\d+\.\s*)/g, '').trim();
+        const cleanedWords = generatedText.split(',').map(word => word.trim()).filter(word => word.length > 0);
+        setGeneratedSightWords(cleanedWords.join(', '));
+      } else {
+        setErrorMessage("Gagal menjana perkataan. Format respons API tidak dijangka.");
+        console.error("Unexpected API response format:", result);
+      }
+    } catch (error) {
+      setErrorMessage(`Ralat: ${error.message}. Sila cuba lagi.`);
+      console.error("Error generating sight words:", error);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  // Function to copy generated sight words to clipboard
+  const copyToClipboard = () => {
+    if (generatedSightWords) {
+      const el = document.createElement('textarea');
+      el.value = generatedSightWords;
+      document.body.appendChild(el);
+      el.select();
+      document.execCommand('copy');
+      document.body.removeChild(el);
+
+      setIsCopied(true);
+      setTimeout(() => {
+        setIsCopied(false);
+      }, 2000); // Reset "Copied!" message after 2 seconds
+    }
+  };
+
+  return (
+    <div className="p-4">
+      <h1 className="text-3xl font-bold text-center text-green-800 mb-6 drop-shadow-sm">
+        Penjana Sight Words
+      </h1>
+
+      <div className="mb-4">
+        <label htmlFor="numWords" className="block text-lg font-medium text-gray-700 mb-2">
+          Bilangan Sight Words (1-30):
+        </label>
+        <input
+          id="numWords"
+          type="number"
+          min="1"
+          max="30"
+          className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-green-500 focus:border-transparent outline-none transition duration-200 ease-in-out text-gray-800 text-lg"
+          value={numberOfWords}
+          onChange={(e) => setNumberOfWords(Math.max(1, Math.min(30, parseInt(e.target.value) || 0)))}
+        />
+      </div>
+
+      <div className="mb-6">
+        <label htmlFor="themeSelect" className="block text-lg font-medium text-gray-700 mb-2">
+          Pilih Tema Sight Words:
+        </label>
+        <select
+          id="themeSelect"
+          className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-green-500 focus:border-transparent outline-none transition duration-200 ease-in-out text-gray-800 text-lg"
+          value={selectedTheme}
+          onChange={(e) => setSelectedTheme(e.target.value)}
+        >
+          <option value="">-- Pilih Tema --</option>
+          {themes.map((theme) => (
+            <option key={theme.id} value={theme.id}>
+              {theme.name}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      <button
+        onClick={generateSightWords}
+        className="w-full bg-gradient-to-r from-green-600 to-teal-600 text-white font-semibold py-3 px-6 rounded-xl shadow-lg hover:from-green-700 hover:to-teal-700 transition duration-300 ease-in-out transform hover:-translate-y-1 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500 disabled:opacity-50 disabled:cursor-not-allowed text-xl"
+        disabled={isLoading || !selectedTheme}
+      >
+        {isLoading ? (
+          <span className="flex items-center justify-center">
+            <svg className="animate-spin -ml-1 mr-3 h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+              <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+              <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+            </svg>
+            Menjana...
+          </span>
+        ) : (
+          'Jana Sight Words'
+        )}
+      </button>
+
+      {errorMessage && (
+        <div className="mt-6 p-4 bg-red-100 border border-red-400 text-red-700 rounded-xl">
+          <p className="font-semibold">Ralat:</p>
+          <p>{errorMessage}</p>
+        </div>
+      )}
+
+      {generatedSightWords && (
+        <div className="mt-8 bg-gray-50 p-6 rounded-2xl shadow-inner border border-gray-200">
+          <h2 className="text-2xl font-bold text-gray-800 mb-4 text-center">Sight Words Anda:</h2>
+          <p className="text-gray-700 leading-relaxed whitespace-pre-wrap">
+            {generatedSightWords}
+          </p>
+          <button
+            onClick={copyToClipboard}
+            className="mt-4 w-full bg-blue-500 text-white font-semibold py-2 px-4 rounded-xl shadow-md hover:bg-blue-600 transition duration-300 ease-in-out flex items-center justify-center disabled:opacity-50 disabled:cursor-not-allowed"
+            disabled={isCopied}
+          >
+            {isCopied ? (
+              <span className="flex items-center">
+                <svg className="h-5 w-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+                Disalin!
+              </span>
+            ) : (
+              <span className="flex items-center">
+                <svg className="h-5 w-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M8 5H6a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2v-1M8 5a2 2 0 002 2h2a2 2 0 002-2M8 5a2 2 0 012-2h2a2 2 0 012 2m0 0h2a2 2 0 012 2v10a2 2 0 01-2 2H6a2 2 0 01-2-2V7a2 2 0 012-2h2"></path></svg>
+                Salin Hasil
+              </span>
+            )}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+};
+
+// Komponen utama aplikasi gabungan
+const AppCombined = () => {
+  const [activeTab, setActiveTab] = useState('sightWordGenerator'); // Set default active tab to Sight Word Generator
+
+  return (
+    <div className="min-h-screen bg-gray-100 font-inter flex flex-col items-center p-4">
+      <div className="bg-white rounded-2xl shadow-xl p-8 max-w-4xl w-full">
+        {/* Instructional Message */}
+        <div className="mb-6 p-4 bg-yellow-100 border border-yellow-400 text-yellow-800 rounded-xl text-center">
+          <p className="font-semibold text-lg mb-2">Arahan:</p>
+          <p className="text-md">
+            1. Sila gunakan tab "Penjana Sight Words" terlebih dahulu untuk menjana senarai perkataan.
+          </p>
+          <p className="text-md">
+            2. Salin perkataan yang dijana ("Salin Hasil" butang) dan kemudian tampal ke dalam kotak input "Masukkan 'Sight Words' anda" di tab "Penjana Cerita Moral".
+          </p>
+          <p className="text-md">
+            3. Sekarang anda boleh menjana cerita moral anda!
+          </p>
+        </div>
+
+        {/* Tab Navigation */}
+        <div className="flex justify-center mb-6 border-b border-gray-200">
+          <button
+            className={`px-6 py-3 text-lg font-semibold rounded-t-lg transition duration-300 ease-in-out ${
+              activeTab === 'sightWordGenerator'
+                ? 'bg-green-600 text-white shadow-lg'
+                : 'bg-gray-200 text-gray-700 hover:bg-gray-300'
+            }`}
+            onClick={() => setActiveTab('sightWordGenerator')}
+          >
+            Penjana Sight Words
+          </button>
+          <button
+            className={`px-6 py-3 text-lg font-semibold rounded-t-lg transition duration-300 ease-in-out ${
+              activeTab === 'storyGenerator'
+                ? 'bg-purple-600 text-white shadow-lg'
+                : 'bg-gray-200 text-gray-700 hover:bg-gray-300'
+            }`}
+            onClick={() => setActiveTab('storyGenerator')}
+          >
+            Penjana Cerita Moral
+          </button>
+        </div>
+
+        {/* Tab Content */}
+        <div className="tab-content">
+          {activeTab === 'storyGenerator' && <StoryGenerator />}
+          {activeTab === 'sightWordGenerator' && <SightWordGenerator />}
+        </div>
+      </div>
+
+      {/* Tailwind CSS Script (for production, include via build process) */}
+      <script src="https://cdn.tailwindcss.com"></script>
+      <script
+        dangerouslySetInnerHTML={{
+          __html: `
+            tailwind.config = {
+              theme: {
+                extend: {
+                  fontFamily: {
+                    inter: ['Inter', 'sans-serif'],
+                  },
+                },
+              },
+            };
+          `,
+        }}
+      ></script>
+    </div>
+  );
+};
+
+export default AppCombined;
